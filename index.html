@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>BOQ ถอดแบบละเอียด — วัสดุสิ้นเปลือง (Consumables)</title>
+<script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone@7.24.7/babel.min.js"></script>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+<style>
+  body { font-family: 'Sarabun', sans-serif; background: #f1f5f9; }
+  input[type="number"] { -moz-appearance: textfield; }
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel" data-presets="react">
+const { useState } = React;
+
+/* =====================================================================
+   MASTER DATA : อัตราการใช้วัสดุต่อ 1 ตร.ม. (Yield Rate)
+   ---------------------------------------------------------------------
+   rate     = ปริมาณวัสดุที่ใช้ต่อพื้นที่งาน 1 ตร.ม. (ก่อนเผื่อ)
+   wastage  = % เผื่อเสียหาย/ตัดเศษ (แก้ไขได้ใน UI)
+   mat      = ราคาวัสดุต่อหน่วย "ต้นทุน" ประเมินปี 2569 (แก้ไขได้ใน UI)
+   labor    = ค่าแรงต่อหน่วย "ต้นทุน" (แก้ไขได้ใน UI)
+   uncertainMat / uncertainLabor = ราคายังไม่ยืนยัน → ไฮไลต์เหลืองใน UI
+   note     = ที่มาของสูตรอัตราส่วน (แสดงเป็น tooltip + หมายเหตุใต้ตาราง)
+   ===================================================================== */
+const CATEGORIES = [
+  {
+    id: "smartboard",
+    name: "งานผนังโครงเบาสมาร์ทบอร์ด 10 มม. (โครงกัลวาไนซ์ ปิด 2 หน้า)",
+    defaultArea: 100,
+    items: [
+      { id: "sb-sheet", name: "แผ่นสมาร์ทบอร์ด 10 มม. (120×240 ซม.)", rate: 0.70, unit: "แผ่น", wastage: 10, mat: 385, labor: 0, uncertainMat: true,
+        note: "ผนังปิด 2 หน้า = ใช้แผ่น 2 ตร.ม. ต่อผนัง 1 ตร.ม. ÷ พื้นที่แผ่น 2.88 ตร.ม./แผ่น ≈ 0.70 แผ่น/ตร.ม." },
+      { id: "sb-cline", name: "โครงซีลายกัลวาไนซ์ C-75 (ยาว 4 ม.)", rate: 0.55, unit: "เส้น", wastage: 5, mat: 98, labor: 0, uncertainMat: true,
+        note: "โครงตั้งระยะ @0.60 ม. ≈ 2.20 ม./ตร.ม. ÷ ความยาวเส้นละ 4 ม. ≈ 0.55 เส้น/ตร.ม." },
+      { id: "sb-utrack", name: "รางยูกัลวาไนซ์ U-76 (ยาว 4 ม.)", rate: 0.18, unit: "เส้น", wastage: 5, mat: 88, labor: 0, uncertainMat: true,
+        note: "รางรับบน-ล่าง ≈ 0.70 ม./ตร.ม. ÷ 4 ม./เส้น ≈ 0.18 เส้น/ตร.ม." },
+      { id: "sb-screw", name: "สกรูยึดแผ่นสมาร์ทบอร์ด #6×1\"", rate: 30, unit: "ตัว", wastage: 10, mat: 0.35, labor: 0,
+        note: "ระยะยึดสกรู @0.25 ม. ≈ 15 ตัว/หน้า × 2 หน้า = 30 ตัว/ตร.ม." },
+      { id: "sb-lex", name: "สกรูปลายสว่านยึดโครง (LEX)", rate: 6, unit: "ตัว", wastage: 10, mat: 0.50, labor: 0,
+        note: "จุดต่อโครงตั้ง-รางยู เฉลี่ย 6 จุด/ตร.ม." },
+      { id: "sb-tape", name: "เทปไฟเบอร์กลาสฉาบรอยต่อ (ม้วน 90 ม.)", rate: 0.03, unit: "ม้วน", wastage: 5, mat: 125, labor: 0,
+        note: "แนวรอยต่อแผ่น ≈ 2.40 ม./ตร.ม. (2 หน้า) ÷ 90 ม./ม้วน ≈ 0.03 ม้วน/ตร.ม." },
+      { id: "sb-joint", name: "ปูนฉาบรอยต่อ Joint Compound (ถุง 20 กก.)", rate: 0.05, unit: "ถุง", wastage: 10, mat: 265, labor: 0, uncertainMat: true,
+        note: "ใช้ ≈ 0.5 กก./หน้า × 2 หน้า = 1 กก./ตร.ม. ÷ 20 กก./ถุง = 0.05 ถุง/ตร.ม." },
+      { id: "sb-labor", name: "ค่าแรงติดตั้งโครง + ปิดแผ่น + เก็บรอยต่อ", rate: 1, unit: "ตร.ม.", wastage: 0, mat: 0, labor: 185, uncertainLabor: true,
+        note: "ค่าแรงเหมาคิดตามพื้นที่ผนังจริง (ตร.ม.)" },
+    ],
+  },
+  {
+    id: "brick",
+    name: "งานก่ออิฐมอญครึ่งแผ่น",
+    defaultArea: 80,
+    items: [
+      { id: "br-brick", name: "อิฐมอญ 3 รู (มอก.77)", rate: 138, unit: "ก้อน", wastage: 5, mat: 1.20, labor: 0, uncertainMat: true,
+        note: "อิฐ 3×6×14 ซม. ก่อครึ่งแผ่น + แนวปูน 1 ซม. ≈ 130–145 ก้อน/ตร.ม. (ใช้ค่ากลาง 138)" },
+      { id: "br-mortar", name: "ปูนก่อสำเร็จรูป (ถุง 50 กก.)", rate: 0.55, unit: "ถุง", wastage: 10, mat: 135, labor: 0,
+        note: "ปูนก่อ ≈ 27 กก./ตร.ม. ÷ 50 กก./ถุง ≈ 0.55 ถุง/ตร.ม." },
+      { id: "br-dowel", name: "เหล็กหนวดกุ้ง RB6 (ตัด-ดัด ยาว 0.40 ม.)", rate: 2.5, unit: "อัน", wastage: 5, mat: 3.50, labor: 0, uncertainMat: true,
+        note: "ฝังยึดกับเสา/เสาเอ็นทุกระยะความสูง 0.40 ม. ≈ 2.5 อัน/ตร.ม." },
+      { id: "br-lintel", name: "เสาเอ็น-ทับหลัง คสล. (เหมาวัสดุ/ม.)", rate: 0.45, unit: "ม.", wastage: 5, mat: 95, labor: 45, uncertainMat: true, uncertainLabor: true,
+        note: "เสาเอ็นทุกช่วงก่อ ≤ 2.50 ม. + ทับหลังช่องเปิด เฉลี่ย ≈ 0.45 ม./ตร.ม.ผนัง" },
+      { id: "br-labor", name: "ค่าแรงก่ออิฐ", rate: 1, unit: "ตร.ม.", wastage: 0, mat: 0, labor: 95, uncertainLabor: true,
+        note: "ค่าแรงเหมาคิดตามพื้นที่ผนังก่อจริง (ตร.ม.)" },
+    ],
+  },
+  {
+    id: "plaster",
+    name: "งานฉาบปูนเรียบ (คิดพื้นที่ฉาบจริง)",
+    defaultArea: 160,
+    items: [
+      { id: "pl-mortar", name: "ปูนฉาบสำเร็จรูป (ถุง 50 กก.)", rate: 0.45, unit: "ถุง", wastage: 15, mat: 140, labor: 0,
+        note: "ฉาบหนาเฉลี่ย 12 มม. ≈ 22 กก./ตร.ม. ÷ 50 กก./ถุง (งานฉาบเผื่อตกหล่นสูง 15%)" },
+      { id: "pl-mesh", name: "ลวดตาข่ายกันร้าว (กรงไก่)", rate: 0.30, unit: "ม.", wastage: 10, mat: 12, labor: 0, uncertainMat: true,
+        note: "ปิดรอยต่อโครงสร้าง-ผนัง / แนวฝังท่อ เฉลี่ย ≈ 0.30 ม./ตร.ม. (ขึ้นกับหน้างานจริง)" },
+      { id: "pl-corner", name: "เซี้ยม PVC เข้ามุม (เส้น 2.5 ม.)", rate: 0.20, unit: "เส้น", wastage: 5, mat: 25, labor: 0, uncertainMat: true,
+        note: "ปริมาณขึ้นกับจำนวนมุม/เหลี่ยมตามแบบ ใช้ค่าเฉลี่ยประเมิน 0.20 เส้น/ตร.ม." },
+      { id: "pl-labor", name: "ค่าแรงฉาบปูน", rate: 1, unit: "ตร.ม.", wastage: 0, mat: 0, labor: 105, uncertainLabor: true,
+        note: "ค่าแรงเหมาคิดตามพื้นที่ฉาบจริง (ตร.ม.)" },
+    ],
+  },
+  {
+    id: "paint",
+    name: "งานทาสีภายใน (รองพื้น 1 เที่ยว + ทับหน้า 2 เที่ยว)",
+    defaultArea: 160,
+    items: [
+      { id: "pt-primer", name: "สีรองพื้นปูนอะคริลิก (แกลลอน 3.785 ล.)", rate: 0.029, unit: "แกลลอน", wastage: 5, mat: 590, labor: 0, uncertainMat: true,
+        note: "1 แกลลอน ทาได้ ≈ 35 ตร.ม./เที่ยว × 1 เที่ยว → 1÷35 ≈ 0.029 แกลลอน/ตร.ม." },
+      { id: "pt-top", name: "สีทับหน้าอะคริลิกภายใน (แกลลอน 3.785 ล.)", rate: 0.057, unit: "แกลลอน", wastage: 5, mat: 780, labor: 0, uncertainMat: true,
+        note: "1 แกลลอน ทาได้ ≈ 35 ตร.ม./เที่ยว × 2 เที่ยว → 2÷35 ≈ 0.057 แกลลอน/ตร.ม." },
+      { id: "pt-sand", name: "กระดาษทรายขัดผิว", rate: 0.06, unit: "แผ่น", wastage: 10, mat: 15, labor: 0,
+        note: "เฉลี่ย 1 แผ่น ต่อพื้นที่ขัด ≈ 16–17 ตร.ม." },
+      { id: "pt-tape", name: "เทปกาวย่น + พลาสติกคลุมกันเปื้อน", rate: 0.02, unit: "ชุด", wastage: 10, mat: 65, labor: 0, uncertainMat: true,
+        note: "เหมาเฉลี่ยอุปกรณ์ป้องกันเปื้อนต่อพื้นที่ทำงาน" },
+      { id: "pt-roller", name: "ลูกกลิ้ง + แปรงทาสี (สิ้นเปลือง)", rate: 0.01, unit: "ชุด", wastage: 0, mat: 120, labor: 0,
+        note: "ลูกกลิ้ง-แปรง 1 ชุด ใช้งานได้ ≈ 100 ตร.ม." },
+      { id: "pt-labor", name: "ค่าแรงทาสี (รวม 3 เที่ยว)", rate: 1, unit: "ตร.ม.", wastage: 0, mat: 0, labor: 70, uncertainLabor: true,
+        note: "ค่าแรงเหมาคิดตามพื้นที่ทาสีจริง (ตร.ม.)" },
+    ],
+  },
+];
+
+/* ---------- Helpers ---------- */
+const keyOf = (catId, itemId) => catId + "|" + itemId;
+
+function initField(field) {
+  const o = {};
+  CATEGORIES.forEach((c) => c.items.forEach((it) => { o[keyOf(c.id, it.id)] = it[field]; }));
+  return o;
+}
+
+const fmt = (n, d = 2) =>
+  (Number.isFinite(n) ? n : 0).toLocaleString("th-TH", { minimumFractionDigits: d, maximumFractionDigits: d });
+
+/* คำนวณทั้งหมดจาก state — ราคาขาย = ต้นทุน ÷ (1 − margin%) */
+function computeAll(areas, wast, mat, labor, marginPct) {
+  const m = Math.min(Math.max(Number(marginPct) || 0, 0), 90) / 100;
+  const cats = CATEGORIES.map((cat) => {
+    const area = Number(areas[cat.id]) || 0;
+    const items = cat.items.map((it) => {
+      const key = keyOf(cat.id, it.id);
+      const qty = area * it.rate;
+      const w = Number(wast[key]) || 0;
+      const qtyF = qty * (1 + w / 100);
+      const mc = Number(mat[key]) || 0;
+      const lc = Number(labor[key]) || 0;
+      const matTotal = qtyF * mc;
+      const laborTotal = qtyF * lc;
+      const mcS = mc / (1 - m);
+      const lcS = lc / (1 - m);
+      return {
+        ...it, key, qty, w, qtyF, mc, lc,
+        matTotal, laborTotal, cost: matTotal + laborTotal,
+        mcS, lcS, matS: qtyF * mcS, laborS: qtyF * lcS, sale: qtyF * (mcS + lcS),
+      };
+    });
+    const sum = (f) => items.reduce((s, x) => s + x[f], 0);
+    return {
+      ...cat, area, items,
+      matTotal: sum("matTotal"), laborTotal: sum("laborTotal"), cost: sum("cost"),
+      matS: sum("matS"), laborS: sum("laborS"), sale: sum("sale"),
+    };
+  });
+  const g = (f) => cats.reduce((s, c) => s + c[f], 0);
+  return { cats, matTotal: g("matTotal"), laborTotal: g("laborTotal"), cost: g("cost"), matS: g("matS"), laborS: g("laborS"), sale: g("sale") };
+}
+
+/* ---------- UI ย่อย ---------- */
+function NumInput({ id, value, onChange, className = "", step = "any" }) {
+  return (
+    <input id={id} type="number" step={step} value={value}
+      onChange={(e) => onChange(e.target.value === "" ? "" : Number(e.target.value))}
+      className={"border rounded-md px-2 py-1 text-right text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 " + className} />
+  );
+}
+
+function TabButton({ id, active, onClick, children }) {
+  return (
+    <button id={id} onClick={onClick}
+      className={"px-4 py-2.5 rounded-t-lg text-sm font-semibold whitespace-nowrap transition-colors " +
+        (active ? "bg-white text-blue-700 border-x border-t border-slate-300 shadow-sm"
+                : "bg-slate-200 text-slate-500 hover:bg-slate-100 hover:text-slate-700")}>
+      {children}
+    </button>
+  );
+}
+
+/* =========================== TAB 1 : BOQ ขาย =========================== */
+function TabSale({ calc, vatOn, setVatOn }) {
+  const vat = vatOn ? calc.sale * 0.07 : 0;
+  return (
+    <div className="space-y-6">
+      <div className="bg-white rounded-xl shadow p-5">
+        <h2 className="text-lg font-bold text-slate-800 mb-1">ใบเสนอราคา (BOQ ขาย)</h2>
+        <p className="text-sm text-slate-500 mb-4">แสดงเฉพาะราคาขายที่เสนอลูกค้า — ปริมาณอ้างอิงจากพื้นที่ใน Tab 3</p>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="bg-blue-700 text-white">
+                <th className="px-3 py-2.5 text-left rounded-tl-lg">ลำดับ</th>
+                <th className="px-3 py-2.5 text-left">หมวดงาน</th>
+                <th className="px-3 py-2.5 text-right">พื้นที่ (ตร.ม.)</th>
+                <th className="px-3 py-2.5 text-right">ราคาขาย/ตร.ม. (บาท)</th>
+                <th className="px-3 py-2.5 text-right rounded-tr-lg">รวมราคาขาย (บาท)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {calc.cats.map((c, i) => (
+                <tr key={c.id} className={i % 2 ? "bg-slate-50" : "bg-white"}>
+                  <td className="px-3 py-2.5 text-slate-500">{i + 1}</td>
+                  <td className="px-3 py-2.5 font-medium text-slate-700">{c.name}</td>
+                  <td className="px-3 py-2.5 text-right">{fmt(c.area)}</td>
+                  <td className="px-3 py-2.5 text-right">{c.area > 0 ? fmt(c.sale / c.area) : "-"}</td>
+                  <td className="px-3 py-2.5 text-right font-semibold">{fmt(c.sale)}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className="border-t-2 border-slate-300">
+                <td colSpan="4" className="px-3 py-2.5 text-right font-semibold text-slate-600">รวมราคาขาย</td>
+                <td className="px-3 py-2.5 text-right font-bold">{fmt(calc.sale)}</td>
+              </tr>
+              <tr>
+                <td colSpan="4" className="px-3 py-1.5 text-right text-slate-600">
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" checked={vatOn} onChange={(e) => setVatOn(e.target.checked)} className="accent-blue-600" />
+                    ภาษีมูลค่าเพิ่ม (VAT 7%)
+                  </label>
+                </td>
+                <td className="px-3 py-1.5 text-right">{fmt(vat)}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+      <div className="bg-gradient-to-r from-blue-700 to-blue-500 rounded-xl shadow-lg p-6 text-white flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="text-blue-100 text-sm font-medium">ราคาสุทธิที่ลูกค้าต้องชำระ {vatOn ? "(รวม VAT 7%)" : "(ไม่รวม VAT)"}</div>
+          <div id="t1-net" className="text-4xl font-extrabold tracking-tight mt-1">{fmt(calc.sale + vat)} บาท</div>
+        </div>
+        <div className="text-right text-blue-100 text-sm">
+          <div>งานวัสดุ (ขาย): {fmt(calc.matS)} บาท</div>
+          <div>ค่าแรง (ขาย): {fmt(calc.laborS)} บาท</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ====================== TAB 2 : ต้นทุน + ขาย ====================== */
+function TabCompare({ calc, marginPct, setMarginPct }) {
+  const profit = calc.sale - calc.cost;
+  return (
+    <div className="space-y-6">
+      <div className="bg-white rounded-xl shadow p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
+          <div>
+            <h2 className="text-lg font-bold text-slate-800">เปรียบเทียบต้นทุน — ราคาขาย</h2>
+            <p className="text-sm text-slate-500">สูตร: ต้นทุน = ราคาขาย หัก {fmt(Number(marginPct) || 0, 0)}% → ราคาขาย = ต้นทุน ÷ (1 − {fmt(Number(marginPct) || 0, 0)}/100)</p>
+          </div>
+          <label className="flex items-center gap-2 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2">
+            <span className="text-sm font-semibold text-amber-800">Margin (% ของราคาขาย)</span>
+            <NumInput id="margin-input" value={marginPct} onChange={setMarginPct} className="w-20 bg-white" />
+          </label>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="bg-slate-700 text-white">
+                <th className="px-3 py-2.5 text-left rounded-tl-lg">หมวดงาน</th>
+                <th className="px-3 py-2.5 text-right">พื้นที่ (ตร.ม.)</th>
+                <th className="px-3 py-2.5 text-right">ต้นทุนวัสดุ</th>
+                <th className="px-3 py-2.5 text-right">ต้นทุนค่าแรง</th>
+                <th className="px-3 py-2.5 text-right">รวมต้นทุน</th>
+                <th className="px-3 py-2.5 text-right">ราคาขาย</th>
+                <th className="px-3 py-2.5 text-right">กำไร (บาท)</th>
+                <th className="px-3 py-2.5 text-right rounded-tr-lg">Margin %</th>
+              </tr>
+            </thead>
+            <tbody>
+              {calc.cats.map((c, i) => (
+                <tr key={c.id} className={i % 2 ? "bg-slate-50" : "bg-white"}>
+                  <td className="px-3 py-2.5 font-medium text-slate-700">{c.name}</td>
+                  <td className="px-3 py-2.5 text-right">{fmt(c.area)}</td>
+                  <td className="px-3 py-2.5 text-right text-slate-600">{fmt(c.matTotal)}</td>
+                  <td className="px-3 py-2.5 text-right text-slate-600">{fmt(c.laborTotal)}</td>
+                  <td className="px-3 py-2.5 text-right font-semibold text-rose-700">{fmt(c.cost)}</td>
+                  <td className="px-3 py-2.5 text-right font-semibold text-blue-700">{fmt(c.sale)}</td>
+                  <td className="px-3 py-2.5 text-right text-emerald-700">{fmt(c.sale - c.cost)}</td>
+                  <td className="px-3 py-2.5 text-right text-emerald-700">{c.sale > 0 ? fmt(((c.sale - c.cost) / c.sale) * 100, 1) : "-"}%</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className="border-t-2 border-slate-300 font-bold">
+                <td colSpan="2" className="px-3 py-2.5 text-right text-slate-600">รวมทั้งโครงการ</td>
+                <td className="px-3 py-2.5 text-right">{fmt(calc.matTotal)}</td>
+                <td className="px-3 py-2.5 text-right">{fmt(calc.laborTotal)}</td>
+                <td id="t2-cost" className="px-3 py-2.5 text-right text-rose-700">{fmt(calc.cost)}</td>
+                <td id="t2-sale" className="px-3 py-2.5 text-right text-blue-700">{fmt(calc.sale)}</td>
+                <td className="px-3 py-2.5 text-right text-emerald-700">{fmt(profit)}</td>
+                <td className="px-3 py-2.5 text-right text-emerald-700">{calc.sale > 0 ? fmt((profit / calc.sale) * 100, 1) : "-"}%</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="bg-white rounded-xl shadow p-5 border-l-4 border-rose-500">
+          <div className="text-sm text-slate-500">รวมต้นทุนทั้งหมด</div>
+          <div className="text-2xl font-extrabold text-rose-700 mt-1">{fmt(calc.cost)} บาท</div>
+        </div>
+        <div className="bg-white rounded-xl shadow p-5 border-l-4 border-blue-500">
+          <div className="text-sm text-slate-500">รวมราคาขายทั้งหมด</div>
+          <div className="text-2xl font-extrabold text-blue-700 mt-1">{fmt(calc.sale)} บาท</div>
+        </div>
+        <div className="bg-white rounded-xl shadow p-5 border-l-4 border-emerald-500">
+          <div className="text-sm text-slate-500">กำไรขั้นต้น (Gross Margin)</div>
+          <div className="text-2xl font-extrabold text-emerald-700 mt-1">{fmt(profit)} บาท</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ================= TAB 3 : BOQ ต้นทุน MG (Detailed) ================= */
+function TabDetail({ calc, areas, setAreas, wast, setWast, mat, setMat, labor, setLabor, marginPct, setMarginPct }) {
+  const setField = (setter) => (key, v) => setter((prev) => ({ ...prev, [key]: v }));
+  const setW = setField(setWast), setM = setField(setMat), setL = setField(setLabor);
+
+  const th = "px-2 py-2 font-semibold whitespace-nowrap";
+  const td = "px-2 py-1.5 whitespace-nowrap";
+
+  return (
+    <div className="space-y-6">
+      {/* ---------- Master Input ---------- */}
+      <div className="bg-white rounded-xl shadow p-5 border-t-4 border-blue-600">
+        <h2 className="text-lg font-bold text-slate-800 mb-1">Master Input — ตัวแปรควบคุม</h2>
+        <p className="text-sm text-slate-500 mb-4">พิมพ์เปลี่ยนพื้นที่ (ตร.ม.) แล้วตารางทุกตาราง + Tab 1 / Tab 2 จะคำนวณใหม่ทันที</p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {CATEGORIES.map((cat) => (
+            <label key={cat.id} className="bg-slate-50 border border-slate-200 rounded-lg p-3 block">
+              <span className="text-xs font-semibold text-slate-600 leading-snug block mb-2 h-9">{cat.name}</span>
+              <div className="flex items-center gap-2">
+                <NumInput id={"area-" + cat.id} value={areas[cat.id]}
+                  onChange={(v) => setAreas((prev) => ({ ...prev, [cat.id]: v }))}
+                  className="w-full font-bold text-blue-700 text-base" />
+                <span className="text-xs text-slate-500 whitespace-nowrap">ตร.ม.</span>
+              </div>
+            </label>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-4 mt-4 text-sm">
+          <label className="flex items-center gap-2 bg-amber-50 border border-amber-300 rounded-lg px-3 py-1.5">
+            <span className="font-semibold text-amber-800">Margin (% ของราคาขาย)</span>
+            <NumInput value={marginPct} onChange={setMarginPct} className="w-16 bg-white" />
+          </label>
+          <span className="inline-flex items-center gap-1.5 text-slate-500">
+            <span className="w-4 h-4 rounded bg-yellow-200 border border-yellow-400 inline-block"></span>
+            = ราคาประเมินปี 2569 ยังไม่ยืนยัน (ควรเช็คราคาซัพพลายเออร์อีกครั้ง)
+          </span>
+        </div>
+      </div>
+
+      {/* ---------- ตารางถอดแบบรายหมวด ---------- */}
+      {calc.cats.map((cat, ci) => (
+        <div key={cat.id} className="bg-white rounded-xl shadow p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <h3 className="font-bold text-slate-800">
+              <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-blue-600 text-white text-xs mr-2">{ci + 1}</span>
+              {cat.name}
+              <span className="ml-2 text-sm font-medium text-slate-500">({fmt(cat.area)} ตร.ม.)</span>
+            </h3>
+            <div className="flex gap-2 text-xs font-semibold">
+              <span className="bg-rose-50 text-rose-700 border border-rose-200 rounded-full px-3 py-1">ต้นทุน {fmt(cat.cost)} บ.</span>
+              <span className="bg-blue-50 text-blue-700 border border-blue-200 rounded-full px-3 py-1">ขาย {fmt(cat.sale)} บ.</span>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto rounded-lg border border-slate-200">
+            <table className="min-w-[1450px] w-full text-xs">
+              <thead>
+                <tr className="bg-slate-100 text-slate-600">
+                  <th colSpan="6" className="px-2 py-1.5 text-left border-b border-r border-slate-200">รายการ / ปริมาณ</th>
+                  <th colSpan="5" className="px-2 py-1.5 text-center border-b border-r border-slate-200 bg-rose-50 text-rose-700">ต้นทุน (Cost)</th>
+                  <th colSpan="5" className="px-2 py-1.5 text-center border-b border-slate-200 bg-blue-50 text-blue-700">ราคาขาย (Sale)</th>
+                </tr>
+                <tr className="bg-slate-700 text-white text-[11px]">
+                  <th className={th + " text-center w-10"}>Item</th>
+                  <th className={th + " text-left min-w-[240px]"}>รายละเอียด (วัสดุสิ้นเปลือง)</th>
+                  <th className={th + " text-right"}>QTY จริง</th>
+                  <th className={th + " text-center"}>หน่วย</th>
+                  <th className={th + " text-center"}>% เผื่อ</th>
+                  <th className={th + " text-right border-r border-slate-500"}>QTY Final</th>
+                  <th className={th + " text-right"}>วัสดุ/หน่วย</th>
+                  <th className={th + " text-right"}>รวมวัสดุ</th>
+                  <th className={th + " text-right"}>แรง/หน่วย</th>
+                  <th className={th + " text-right"}>รวมแรง</th>
+                  <th className={th + " text-right border-r border-slate-500 bg-slate-600"}>รวมต้นทุน</th>
+                  <th className={th + " text-right"}>วัสดุ/หน่วย</th>
+                  <th className={th + " text-right"}>รวมวัสดุ</th>
+                  <th className={th + " text-right"}>แรง/หน่วย</th>
+                  <th className={th + " text-right"}>รวมแรง</th>
+                  <th className={th + " text-right bg-slate-600"}>รวมราคาขาย</th>
+                </tr>
+              </thead>
+              <tbody>
+                {cat.items.map((it, i) => (
+                  <tr key={it.key} className={(i % 2 ? "bg-slate-50" : "bg-white") + " hover:bg-blue-50/50"}>
+                    <td className={td + " text-center text-slate-400"}>{ci + 1}.{i + 1}</td>
+                    <td className={td}>
+                      <span title={it.note} className="cursor-help border-b border-dotted border-slate-400 text-slate-700">{it.name}</span>
+                    </td>
+                    <td className={td + " text-right text-slate-600"}>{fmt(it.qty)}</td>
+                    <td className={td + " text-center text-slate-500"}>{it.unit}</td>
+                    <td className={td + " text-center"}>
+                      <NumInput value={wast[it.key]} onChange={(v) => setW(it.key, v)} className="w-14 bg-emerald-50 border-emerald-300" />
+                    </td>
+                    <td className={td + " text-right font-semibold text-slate-800 border-r border-slate-200"}>{fmt(it.qtyF)}</td>
+                    <td className={td + " text-right"}>
+                      <NumInput value={mat[it.key]} onChange={(v) => setM(it.key, v)}
+                        className={"w-20 " + (it.uncertainMat ? "bg-yellow-200 border-yellow-500" : "bg-white")} />
+                    </td>
+                    <td className={td + " text-right text-slate-700"}>{fmt(it.matTotal)}</td>
+                    <td className={td + " text-right"}>
+                      <NumInput value={labor[it.key]} onChange={(v) => setL(it.key, v)}
+                        className={"w-16 " + (it.uncertainLabor ? "bg-yellow-200 border-yellow-500" : "bg-white")} />
+                    </td>
+                    <td className={td + " text-right text-slate-700"}>{fmt(it.laborTotal)}</td>
+                    <td className={td + " text-right font-bold text-rose-700 border-r border-slate-200 bg-rose-50/40"}>{fmt(it.cost)}</td>
+                    <td className={td + " text-right text-slate-600"}>{fmt(it.mcS)}</td>
+                    <td className={td + " text-right text-slate-700"}>{fmt(it.matS)}</td>
+                    <td className={td + " text-right text-slate-600"}>{fmt(it.lcS)}</td>
+                    <td className={td + " text-right text-slate-700"}>{fmt(it.laborS)}</td>
+                    <td className={td + " text-right font-bold text-blue-700 bg-blue-50/40"}>{fmt(it.sale)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="bg-slate-100 font-bold border-t-2 border-slate-300">
+                  <td colSpan="7" className="px-2 py-2 text-right text-slate-600">รวมหมวด {ci + 1}</td>
+                  <td className="px-2 py-2 text-right">{fmt(cat.matTotal)}</td>
+                  <td></td>
+                  <td className="px-2 py-2 text-right">{fmt(cat.laborTotal)}</td>
+                  <td className="px-2 py-2 text-right text-rose-700 bg-rose-50">{fmt(cat.cost)}</td>
+                  <td></td>
+                  <td className="px-2 py-2 text-right">{fmt(cat.matS)}</td>
+                  <td></td>
+                  <td className="px-2 py-2 text-right">{fmt(cat.laborS)}</td>
+                  <td className="px-2 py-2 text-right text-blue-700 bg-blue-50">{fmt(cat.sale)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+
+          {/* หมายเหตุที่มาของอัตราส่วน */}
+          <details className="mt-3 text-xs text-slate-500">
+            <summary className="cursor-pointer font-semibold text-slate-600 hover:text-blue-700">
+              📐 ที่มาอัตราส่วนวัสดุ (Yield Rate) ของหมวดนี้ — คลิกเพื่อดู / หรือชี้เมาส์ที่ชื่อวัสดุในตาราง
+            </summary>
+            <ul className="mt-2 space-y-1 list-disc pl-5">
+              {cat.items.map((it) => (
+                <li key={it.key}><span className="font-medium text-slate-600">{it.name}</span> — ใช้ {it.rate} {it.unit}/ตร.ม. : {it.note}</li>
+              ))}
+            </ul>
+          </details>
+        </div>
+      ))}
+
+      {/* ---------- สรุปรวมทุกหมวด ---------- */}
+      <div className="bg-slate-800 rounded-xl shadow-lg p-6 text-white grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div>
+          <div className="text-slate-400 text-sm">รวมต้นทุนทุกหมวด (วัสดุ + แรง)</div>
+          <div id="t3-grand-cost" className="text-3xl font-extrabold text-rose-300 mt-1">{fmt(calc.cost)} บาท</div>
+          <div className="text-xs text-slate-400 mt-1">วัสดุ {fmt(calc.matTotal)} / แรง {fmt(calc.laborTotal)}</div>
+        </div>
+        <div>
+          <div className="text-slate-400 text-sm">รวมราคาขายทุกหมวด</div>
+          <div id="t3-grand-sale" className="text-3xl font-extrabold text-blue-300 mt-1">{fmt(calc.sale)} บาท</div>
+        </div>
+        <div>
+          <div className="text-slate-400 text-sm">กำไรขั้นต้น</div>
+          <div className="text-3xl font-extrabold text-emerald-300 mt-1">{fmt(calc.sale - calc.cost)} บาท</div>
+        </div>
+      </div>
+
+      <p className="text-xs text-slate-400 leading-relaxed">
+        หมายเหตุ: อัตราส่วนวัสดุ (Yield Rate) อ้างอิงมาตรฐานงานสถาปัตยกรรมทั่วไป ปรับตามหน้างานจริงได้ที่ช่อง % เผื่อ ·
+        ราคาวัสดุ/ค่าแรงเป็นราคาประเมินปี 2569 — <span className="bg-yellow-200 text-slate-600 px-1 rounded">ช่องไฮไลต์เหลือง</span> คือราคาที่ยังไม่ยืนยัน ควรตรวจสอบกับซัพพลายเออร์ก่อนใช้เสนอราคาจริง ·
+        ราคาขายคำนวณจากต้นทุน ÷ (1 − Margin%) ทุกช่องแก้ไขแล้วระบบคำนวณใหม่อัตโนมัติ
+      </p>
+    </div>
+  );
+}
+
+/* =============================== APP =============================== */
+function App() {
+  const [tab, setTab] = useState(3);
+  const [areas, setAreas] = useState(() => Object.fromEntries(CATEGORIES.map((c) => [c.id, c.defaultArea])));
+  const [wast, setWast] = useState(() => initField("wastage"));
+  const [mat, setMat] = useState(() => initField("mat"));
+  const [labor, setLabor] = useState(() => initField("labor"));
+  const [marginPct, setMarginPct] = useState(20);
+  const [vatOn, setVatOn] = useState(true);
+
+  const calc = computeAll(areas, wast, mat, labor, marginPct);
+
+  return (
+    <div className="max-w-[1600px] mx-auto px-4 py-6">
+      <header className="mb-5">
+        <h1 className="text-2xl font-extrabold text-slate-800">🏗️ ระบบถอดแบบ BOQ ละเอียดระดับวัสดุสิ้นเปลือง</h1>
+        <p className="text-sm text-slate-500 mt-1">Interactive BOQ Estimator — เปลี่ยนพื้นที่ (ตร.ม.) แล้วคำนวณใหม่ทั้งระบบอัตโนมัติ · ราคาประเมินปี 2569</p>
+      </header>
+
+      <nav className="flex gap-1.5 border-b border-slate-300 overflow-x-auto">
+        <TabButton id="tab-1" active={tab === 1} onClick={() => setTab(1)}>1 · BOQ ขาย</TabButton>
+        <TabButton id="tab-2" active={tab === 2} onClick={() => setTab(2)}>2 · BOQ ต้นทุน + ขาย</TabButton>
+        <TabButton id="tab-3" active={tab === 3} onClick={() => setTab(3)}>3 · BOQ ต้นทุน MG (Detailed)</TabButton>
+      </nav>
+
+      <main className="pt-5">
+        {tab === 1 && <TabSale calc={calc} vatOn={vatOn} setVatOn={setVatOn} />}
+        {tab === 2 && <TabCompare calc={calc} marginPct={marginPct} setMarginPct={setMarginPct} />}
+        {tab === 3 && (
+          <TabDetail calc={calc}
+            areas={areas} setAreas={setAreas}
+            wast={wast} setWast={setWast}
+            mat={mat} setMat={setMat}
+            labor={labor} setLabor={setLabor}
+            marginPct={marginPct} setMarginPct={setMarginPct} />
+        )}
+      </main>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
